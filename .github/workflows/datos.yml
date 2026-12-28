@@ -1,0 +1,62 @@
+name: Actualizar Eagle Eye
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:            # hora UTC: en España, una hora mas en invierno y dos en verano
+    - cron: "7 8,12,15,18,21 * * *"
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: eagle-eye
+  cancel-in-progress: false
+jobs:
+  datos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TZ: Europe/Madrid
+      PYTHONUTF8: "1"
+    environment:
+      name: github-pages
+      url: ${{ steps.web.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Desempaquetar la app si se ha subido un paquete nuevo
+        run: |
+          if [ -f app.zip ]; then
+            unzip -qo app.zip && git rm -q --cached app.zip && rm app.zip && git add -A
+            git -c user.name=eagle-eye -c user.email=eagle-eye@users.noreply.github.com commit -qm "Nueva version de la app"
+            git push -q
+          fi
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - uses: actions/cache@v6
+        with:
+          path: datos
+          key: datos-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: datos-
+      - name: Recuperar lo aprendido
+        run: |
+          if git ls-remote --exit-code origin refs/heads/estado; then
+            git fetch --depth 1 origin refs/heads/estado
+            mkdir -p estado && git archive FETCH_HEAD | tar -x -C estado
+          fi
+      - run: python motor.py
+      - name: Guardar lo aprendido
+        run: |
+          cd estado && rm -rf .git && git init -q -b estado && git add -A
+          git -c user.name=eagle-eye -c user.email=eagle-eye@users.noreply.github.com commit -qm "Estado"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" push -qf "https://github.com/$GITHUB_REPOSITORY.git" estado
+        env:
+          TOKEN: ${{ github.token }}
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+      - id: web
+        uses: actions/deploy-pages@v5
