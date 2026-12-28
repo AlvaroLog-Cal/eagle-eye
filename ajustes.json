@@ -1,0 +1,17 @@
+﻿{
+  "_ayuda": "Correcciones manuales a partir de noticias. titular = probabilidad de ser titular (Premier, solo si no hay once confirmado). notas = texto que sale en la web.",
+  "2026-12-27": {
+    "titular": {"Havertz": 0.85, "Madueke": 0.85, "Nketiah": 0.8, "Strand Larsen": 0.2},
+    "notas": {
+      "401873146": [["Daniel Jones es el quarterback titular de Atlanta, que juega sin Bijan Robinson ni Drake London.", "https://sports.yahoo.com/fantasy/article/nfl-injury-report-week-16-latest-news-fantasy-football-implications-as-chase-brown-bijan-robinson-drake-london-bucky-irving-ruled-out-amon-ra-st-browns-availability-uncertain-for-monday-night-202229442.html"]],
+      "401873148": [["Sin Tyler Shough, los Saints apuntan a Spencer Rattler. Arizona sale con el novato Carson Beck.", "https://www.4for4.com/2026/w16/2026-week-16-nfl-weekend-update-injuries-picks-dfs-prop-parlay-fantasy-rankings"]],
+      "401873151": [["Drake Maye (peroné) es baja y se espera a Tommy DeVito de titular en los Patriots.", "https://thejetpress.com/jets-inactives-list-week-16-game-vs-patriots-david-bailey-injury-status-revealed-01maw1ngz6s7"]],
+      "401873144": [["Mason Rudolph es baja y Will Howard hace su primer partido como titular en la NFL con Pittsburgh.", "https://www.nbcsports.com/fantasy/football/news/nfl-week-16-injury-report-davante-adams-to-return-to-practice-chase-brown-banged-up-plus-more"]],
+      "401873153": [["Mahomes arrastra una lesión muscular, pero entrenó completo toda la semana y se espera que juegue.", "https://sports.yahoo.com/nfl/articles/patrick-mahomes-play-today-injury-120247056.html"]],
+      "401873154": [["Trevor Lawrence superó el protocolo de conmociones y será titular, según Yahoo.", "https://sports.yahoo.com/fantasy/article/nfl-injury-report-week-16-latest-news-fantasy-football-implications-as-chase-brown-bijan-robinson-drake-london-bucky-irving-ruled-out-amon-ra-st-browns-availability-uncertain-for-monday-night-202229442.html"]],
+      "401879195": [["Once confirmado: Rashford en punta. Matheus Cunha no está en la convocatoria del United.", "https://dave.sport/news/man-utd-vs-nottingham-forest-confirmed-line-ups/"]],
+      "401878735": [["Palace pierde a Mateta y Sarr; Nketiah apunta a titular. Saka es la única duda del Arsenal.", "https://sports.yahoo.com/soccer/articles/crystal-palace-predicted-xi-vs-074000100.html"]],
+      "401878736": [["Chelsea jugó sin Levi Colwill, sancionado por acumulación de amarillas.", "https://roundtable.io/sports/soccer/premier-league/chelsea/match-day/coventry-vs-chelsea-premier-league-preview-team-news-prediction-how-to-watch"]]
+    }
+  }
+}
