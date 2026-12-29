@@ -1,6 +1,6 @@
 """Fichas de jugadores y equipos (estadisticas reales, sin modelo) para que el usuario analice por su cuenta."""
 import pandas as pd
-import nfl
+import nfl, premier
 
 FN = {"Man Utd": "Man United", "Spurs": "Tottenham", "Ipswich Town": "Ipswich", "Hull City": "Hull", "Coventry City": "Coventry", "Leicester City": "Leicester"}
 n1 = lambda x: round(float(x), 1)
@@ -51,14 +51,25 @@ def nfl_fichas(pw, g, ms, fecha):
 
 
 def epl_fichas(d, H, fpl, ms, fecha, FD):
-    ab = {t["id"]: t["short_name"] for t in fpl["teams"]}; J = {}; hoy = pd.Timestamp(fecha)
+    ab = {t["id"]: t["short_name"] for t in fpl["teams"]}; J = {}; hoy = pd.Timestamp(fecha); AL = {}
+    # la casa de apuestas y la Premier numeran distinto a cada jugador: se unen por nombre para que sea uno solo
+    EL = [(p, premier.norm(p["first_name"] + " " + p["second_name"]), premier.norm(p["web_name"])) for p in fpl["elements"] if str(p["id"]) in H]; de = {t["name"]: t["id"] for t in fpl["teams"]}
     for m in ms:
-        for j in m["jug"]:
+        eq = {i for n, i in de.items() for k in ("local", "visita") if {FN.get(n, n), n} & {FD.get(m[k]["nombre"], m[k]["nombre"]), m[k]["nombre"], m[k]["corto"]}}; ju = [x for x in EL if x[0]["team"] in eq]; hechos = {j["id"] for j in m["jug"]}; X = []
+        for i, n in {a["k"][3]: a["jugador"] for a in m["apuestas"] if a.get("solo") and a["k"][3]}.items():
+            q = premier.norm(n); u = set(q.split())
+            for f in (lambda z, w: z == q or w == q, lambda z, w: q in z or z in q or u <= set(z.split()), lambda z, w: w.split(".")[-1].strip() == q.split()[-1] or set(w.split()) <= u):
+                r = [p for p, z, w in ju if f(z, w)]
+                if r: break
+            if len(r) == 1:
+                AL[str(i)] = "f" + str(r[0]["id"])
+                if r[0]["id"] not in hechos: hechos.add(r[0]["id"]); X.append(dict(id=r[0]["id"]))
+        for j in m["jug"] + X:
             h = H[str(j["id"])]; F = []
             for x in h["history"]:
                 if x["kickoff_time"][:10] >= str(fecha) or not x["minutes"]: continue
                 a, b = x["team_h_score"], x["team_a_score"]; c = int(x["was_home"])
-                F.append(dict(s=x["round"], r=ab[x["opponent_team"]], c=c, m=f"{a}-{b}" if c else f"{b}-{a}", mi=x["minutes"], g=x["goals_scored"], xg=n2(x["expected_goals"]), a=x["assists"], xa=n2(x["expected_assists"]), am=x["yellow_cards"]))
+                F.append(dict(s=x["round"], r=ab[x["opponent_team"]], c=c, m=f"{a}-{b}" if c else f"{b}-{a}", mi=x["minutes"], g=x["goals_scored"], xg=n2(x["expected_goals"]), a=x["assists"], xa=n2(x["expected_assists"]), am=x["yellow_cards"], en=x.get("tackles"), pa=x.get("saves")))
             q = h["history_past"][-1:]; J["f" + str(j["id"])] = dict(log=F, ant=dict(t=q[0]["season_name"], mi=q[0]["minutes"], g=q[0]["goals_scored"], a=q[0]["assists"], xg=n1(q[0]["expected_goals"]), am=q[0]["yellow_cards"]) if q else None); j["id"] = "f" + str(j["id"])
     x = d[(d["div"] == "e0") & (d.Date < hoy)]; ini = pd.Timestamp(year=hoy.year if hoy.month >= 8 else hoy.year - 1, month=8, day=1); x = x[x.Date >= ini]; L = []
     for r in x.itertuples():
@@ -77,4 +88,4 @@ def epl_fichas(d, H, fpl, ms, fecha, FD):
                     m[k]["descanso"] = (hoy - pd.Timestamp(z["kickoff_time"][:10])).days; c = int(z["was_home"]); ag = (z["team_h_score"], z["team_a_score"])
                     if pd.Timestamp(z["kickoff_time"][:10]) > y.d.iloc[-1]: extra.append([pd.Timestamp(z["kickoff_time"]).strftime("%d/%m"), nn[z["opponent_team"]], c, *(ag if c else ag[::-1]), None, None])
             E["P" + t] = dict(n=m[k]["nombre"], l="Premier", de=20, rec=w(y), casa=w(y[y.c == 1]), fuera=w(y[y.c == 0]), hasta=y.f.iloc[-1], f=R[t], res=[[a.f, a.r, a.c, int(a.gf), int(a.gc), n2(a.xf), n2(a.xc)] for a in y.itertuples()] + extra)
-    return J, E
+    return J, E, AL

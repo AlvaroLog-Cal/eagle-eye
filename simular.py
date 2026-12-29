@@ -267,7 +267,7 @@ def main():
         K = (d, premier.ajustar(d, hoy, "mH", "mA"), premier.ajustar(d, hoy, "HC", "AC", 25), premier.ajustar(d, hoy, "HY", "AY", 40), fpl, H, fecha, aj, dict(corners=max(1.02, f("HC", "AC") * .97), tarjetas=max(1.02, f("HY", "AY") * .97)), E)
         with ThreadPoolExecutor(4) as ex: out["epl"] = list(ex.map(lambda i: partido_epl(i, D, o.n, K), idx["epl"]))
     J, EQ = fichas.nfl_fichas(pw, g, out["nfl"], fecha) if out["nfl"] else ({}, {})
-    if out["epl"]: j, e = fichas.epl_fichas(d, H, fpl, out["epl"], fecha, FD); J |= j; EQ |= e
+    if out["epl"]: j, e, out["alias"] = fichas.epl_fichas(d, H, fpl, out["epl"], fecha, FD); J |= j; EQ |= e
     out["jugadores"], out["equipos"] = J, EQ; pis = cazador.pistas(idx["nfl"]); cambios(out)
     for m in out["nfl"]: m["pistas"] = sorted(pis.get(m["id"], []), key=lambda x: -x["n"])[:3]
     if out["nfl"]:
