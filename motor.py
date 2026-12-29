@@ -18,10 +18,12 @@ def correr(*a, oblig=False):
 
 
 def main():
-    e = R / "estado"; copiar(e if (e / "historial.json").exists() else R / "semilla", D); hoy = dt.date.today(); ahora = dt.datetime.now()
+    e = R / "estado"; copiar(e if (e / "historial.json").exists() else R / "semilla", D); hoy = dt.date.today()
     v = R / "web" / "index.html"; v.unlink(missing_ok=True)
     if correr("simular.py"): correr("simular.py", "--sin-historico", oblig=True)
-    if hoy.weekday() == 0 and ahora.hour < 12:      # los lunes por la mañana, los estudios largos
+    z = D / "estudios.json"
+    if hoy.weekday() == 0 and not (z.exists() and str(hoy) in z.read_text()):      # los lunes, una sola vez, los estudios largos
+        z.write_text(f'{{"fecha":"{hoy}"}}')
         for a in (("cazador.py", "nfl"), ("cazador.py", "epl"), ("deportes.py", "estudio")): correr(*a)
         correr("simular.py", "--sin-historico", oblig=True)
     if not v.read_text(encoding="utf-8").rstrip().endswith("</html>") or f'"fecha":"{hoy}"' not in v.read_text(encoding="utf-8"): sys.exit("La web no ha salido completa: no se actualiza.")
