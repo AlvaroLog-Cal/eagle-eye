@@ -1,5 +1,5 @@
 /* Eagle Eye sin conexion: primero la red; si no hay, la ultima copia guardada */
-const C="eagle-eye-2",BASE=["./","manifest.json","icono-180.png","icono-192.png","icono-512.png"];
+const C="eagle-eye-3",BASE=["./","manifest.json","icono-180.png","icono-192.png","icono-512.png"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(BASE)).then(()=>self.skipWaiting()))});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith("eagle-eye-")&&x!=C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 const guarda=async(k,r)=>{if(r.ok){const c=await caches.open(C);await c.put(k,r.clone())}return r};
