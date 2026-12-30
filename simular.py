@@ -1,9 +1,8 @@
 """Simulador de apuestas NFL + Premier.  Uso:  python simular.py [--fecha AAAA-MM-DD] [--n 200000] [--sin-historico] [--sin-descarga] [--validar]"""
 import argparse, datetime as dt, json, shutil, zlib
 from concurrent.futures import ThreadPoolExecutor
-from statistics import NormalDist
 import numpy as np, pandas as pd
-import afinar, auditoria, cazador, cerebro, datos, deportes, fichas, historial, mercados, nfl, premier
+import afinar, auditoria, cazador, cerebro, datos, deportes, fichas, historial, mercados, nfl, premier, propio
 from datos import HIST, RAIZ
 
 FD = {"Manchester United": "Man United", "Manchester City": "Man City", "Nottingham Forest": "Nott'm Forest", "Tottenham Hotspur": "Tottenham", "Newcastle United": "Newcastle", "Leeds United": "Leeds",
@@ -20,18 +19,6 @@ def apuesta(tipo, texto, p, k, cuota=None, pm=None, jugador=None, casa=None):
 def sinm(*c):
     """Probabilidades sin margen, o None si falta algun precio."""
     return premier.desmargen(c) if all(c) else [None] * len(c)
-
-
-def entero(rng, x, s):
-    """Escala un recuento sin perder que es un numero entero."""
-    return x if abs(s - 1) < .01 else np.floor(x * s + rng.random(len(x)))
-
-
-def margen_mercado(L):
-    """Margen esperado: media entre el handicap y el que implica la cuota de ganador (SD 12,5 puntos)."""
-    if not (L["h"] and L["a"]): return -L["spread"]
-    q = premier.desmargen([L["h"], L["a"]])[0]
-    return (-L["spread"] + 12.5 * NormalDist().inv_cdf(float(q))) / 2
 
 
 def leer(D, i, n):
@@ -70,7 +57,8 @@ def props(D, i):
 def partido_nfl(i, D, N, K):
     g, pw, R, uso, A, DEF, pl, ros, t0, DD, KK, E = K; S = leer(D, i, "sum"); m = cabecera(D, i, S); L = linea(S); P = props(D, i); rng = np.random.default_rng(zlib.crc32(i.encode()))
     ab = {k: nfl.ALIAS.get(m[k]["abr"], m[k]["abr"]) for k in ("local", "visita")}; z = g[(g.home_team == ab["local"]) & (g.away_team == ab["visita"]) & ((g.gameday - pd.Timestamp(m["hora"][:10])).abs() <= pd.Timedelta(days=2))]
-    if len(z): z = z.iloc[0]; m["local"]["descanso"], m["visita"]["descanso"] = int(z.home_rest), int(z.away_rest); m["techo"] = z.roof if isinstance(z.roof, str) else None
+    gm = z.iloc[0]; z = z.iloc[:1]
+    if len(z): z = gm; m["local"]["descanso"], m["visita"]["descanso"] = int(z.home_rest), int(z.away_rest); m["techo"] = z.roof if isinstance(z.roof, str) else None
     les = {}; m["bajas"] = {}
     for t in S.get("injuries", []):
         k = "local" if t["team"]["abbreviation"] == m["local"]["abr"] else "visita"; z = []
@@ -79,66 +67,49 @@ def partido_nfl(i, D, N, K):
             z.append(dict(n=x["athlete"]["displayName"], pos=x["athlete"]["position"]["abbreviation"], e=x["status"], d=(x.get("details") or {}).get("type")))
         m["bajas"][k] = z
     fuera = {q for q, e in les.items() if e in ("Out", "Injured Reserve", "Doubtful")}
-    con = lambda pre: [pl["espn"].get(a) for a in P[P.tipo.str.startswith(pre)].atleta.unique()]
-    lin = lambda pre: {pl["espn"].get(r.atleta): r.linea for r in P[P.tipo.str.startswith(pre)].itertuples() if r.linea}
     esp = {v: k for k, v in pl["espn"].items()}; KA = {"JAX": "JAC", "LAR": "LA", "WSH": "WAS"}; KM = KK.get("".join(KA.get(m[k]["abr"], m[k]["abr"]) for k in ("visita", "local")), [])
-    LCO, LCA, LCP, LAT = lin("Total Receptions"), lin("Total Carries"), lin("Total Pass Completions"), lin("Total Passing Attempts"); LP, LR, LC, LTD = lin("Total Passing Yards"), lin("Total Rushing Yards"), lin("Total Receiving Yards"), con("Anytime Touchdown")
     equipo = lambda q: ros.get(q) or (uso.team.get(q))
     lados = {}
     for k in ("local", "visita"):
-        qb = [q for q in LP if q and equipo(q) == ab[k] and q not in fuera]
+        qb = [pl["espn"].get(x) for x in leer(D, i, "qb").get(k, [])]; qb = [q for q in qb if q and q not in fuera]      # primero el titular que publica el equipo
         if not qb:
             c = uso[(uso.position == "QB") & (uso.index.map(equipo) == ab[k]) & ~uso.index.isin(fuera)].sort_values(["t", "att"]); qb = [c.index[-1]]
-        qb = qb[0]; act = {q for q in LTD + list(LR) + list(LC) if q and equipo(q) == ab[k]}
-        if len(act) < 5: act = {q for q in uso.index[(uso.t >= t0 - 3)] if equipo(q) == ab[k]}
+        qb = qb[0]; act = [q for q in uso.index[uso.t >= t0 - 3] if equipo(q) == ab[k]]      # quien ha jugado en las ultimas jornadas y no es baja
         act = [q for q in act if q not in fuera and q in uso.index and uso.position[q] != "QB"]; U = uso
         if qb not in uso.index:
             b = uso[uso.position == "QB"].median(numeric_only=True); U = pd.concat([uso, pd.DataFrame([{**b, "player_display_name": pl["nombre"].get(qb, "QB"), "position": "QB", "team": ab[k], "ypa": 6.5}], index=[qb])])
         a = nfl.pesos_td(U, act + [qb], qb); lados[k] = dict(qb=qb, a=a)
         m[k]["qb"] = a.player_display_name[qb]; m[k]["qbid"] = qb
-    mh, ma = nfl.esperado(R, ab["local"], ab["visita"], lados["local"]["qb"], lados["visita"]["qb"]); m["modelo_puro"] = [r3(mh), r3(ma)]
-    w = nfl.PESO_MODELO if L and L["spread"] is not None else 1
-    mg, tt = mh - ma, mh + ma
-    if w < 1: mg, tt = w * mg + (1 - w) * margen_mercado(L), w * tt + (1 - w) * L["total"]
-    ph, pa = max(7, (tt + mg) / 2), max(7, (tt - mg) / 2)
+    ph, pa, m["porque"] = R(gm, lados["local"]["qb"], lados["visita"]["qb"]); m["porque"] = {k: r3(v) for k, v in m["porque"].items()}; m["modelo_puro"] = [r3(ph), r3(pa)]; q0 = sinm(L and L["h"], L and L["a"])
+    if q0[0]: m["mercado"] = [r3(q0[0]), 0, r3(q0[1])]
     m["sim"] = dict(l="nfl", ph=r3(ph), pa=r3(pa), km=nfl.MARGEN, eq=[]); sh, sa, th, ta, dh, da, ot = nfl.simular(rng, N, ph, pa); dif = sh - sa; tot = sh + sa
-    c = []; m["jug"] = []; m["yardas"] = []
+    c = []; m["jug"] = []
     lig = uso[(uso.position == "QB") & (uso.att > 15)].ypa.mean(); todos = np.maximum(th + ta + dh + da, 1)
     for k, td, sg, riv in (("local", th, 1, "visita"), ("visita", ta, -1, "local")):
         a = lados[k]["a"]; qb = lados[k]["qb"]; T, V = ab[k], ab[riv]; md = np.clip(sg * dif, -21, 21)
         att = rng.poisson(.75 * A.attempts[T] * np.exp(-.006 * md) + .25 * DEF.attempts[V]); car = rng.poisson((.75 * A.carries[T] + .25 * DEF.carries[V]) * np.exp(.010 * md))
         tg = nfl.repartir(rng, np.rint(att * .95), np.r_[a.st, .03], 12); cc = nfl.repartir(rng, car, np.r_[a.sc, .015], 12); fq = (a.ypa[qb] / lig) ** .5 * DEF.fy[V]
-        clima = rng.normal(1, .10, N); yq = np.zeros(N, np.float32); fac = {}; filas = []; Z = {}; cq = np.zeros(N, np.int32); PJ = []; anc = lambda L, arr: float(np.clip((L / max(np.median(arr), 1)) ** .8, .6, 1.6)) if L else 1.; ys = np.zeros(N, np.float32)
+        clima = rng.normal(1, .10, N); yq = np.zeros(N, np.float32); Z = {}; cq = np.zeros(N, np.int32); PJ = []; ys = np.zeros(N, np.float32)
         for j, (q, z) in enumerate(a.iterrows()):
             rec = rng.binomial(tg[:, j], min(z.cr, .95)); y = rng.gamma(np.maximum(1.3 * rec, 1e-6), z.ypr * fq / 1.3).astype(np.float32) * clima; y[rec == 0] = 0; yq += y; cq += rec
-            x = rng.normal(cc[:, j] * z.ypc * DEF.fr[V], 5.6 * np.sqrt(cc[:, j])).astype(np.float32); f = []
-            for nom, arr, LL in (("recepción", y, LC), ("carrera", x, LR)):
-                if LL.get(q): 
-                    med = max(np.median(arr), 1); s = float(np.clip((LL[q] / med) ** .8, .5, 2)); f.append(s); filas.append((q, nom, arr * s, LL[q]))
-            fac[q] = float(np.mean(f)) if f else 1.
-            s1, s2 = (float(np.clip((LL[q] / max(np.median(arr), 1)) ** .8, .5, 2)) if LL.get(q) else 1. for arr, LL in ((y, LC), (x, LR))); s3, s4 = anc(LCO.get(q), rec), anc(LCA.get(q), cc[:, j])
-            Z[q] = dict(yr=y * s1, yc=x * s2, re=entero(rng, rec, s3), ca=entero(rng, cc[:, j], s4)); Z[q]["yrc"] = Z[q]["yr"] + Z[q]["yc"]
-            PJ.append(dict(id=q, st=r3(z.st), sc=r3(z.sc), cr=r3(min(z.cr, .95)), ypr=r3(z.ypr * fq), ypc=r3(z.ypc * DEF.fr[V]), s=[r3(v) for v in (s1, s2, s3, s4)], u=r3(tg[:, j].mean() + cc[:, j].mean())))
+            x = rng.normal(cc[:, j] * z.ypc * DEF.fr[V], 5.6 * np.sqrt(cc[:, j])).astype(np.float32)
+            Z[q] = dict(yr=y, yc=x, re=rec, ca=cc[:, j]); Z[q]["yrc"] = Z[q]["yr"] + Z[q]["yc"]
+            PJ.append(dict(id=q, st=r3(z.st), sc=r3(z.sc), cr=r3(min(z.cr, .95)), ypr=r3(z.ypr * fq), ypc=r3(z.ypc * DEF.fr[V]), s=[1, 1, 1, 1], u=r3(tg[:, j].mean() + cc[:, j].mean())))
         y = yq + rng.gamma(1.2, 6, N)
-        sq = float(np.clip((LP[qb] / np.median(y)) ** .8, .7, 1.4)) if LP.get(qb) else 1.
-        if LP.get(qb): y = y * sq; filas.append((qb, "pase", y, LP[qb]))
-        ff = a.index.map(fac).values; ptd = float(np.clip(A.ptd[T], .35, .8))
+        ptd = float(np.clip(A.ptd[T], .35, .8))
         tp = rng.binomial(td, np.clip(rng.normal(ptd, .06, N), .1, .95)); tr = td - tp
-        wp, wr = (v.values * ff for v in nfl.reparto(a))
+        wp, wr = (v.values for v in nfl.reparto(a))
         X = nfl.repartir(rng, tp, np.r_[wp / wp.sum() * .97, .03], 9)[:, :-1] + nfl.repartir(rng, tr, np.r_[wr / wr.sum() * .97, .03], 9)[:, :-1]
-        s5, s6 = anc(LCP.get(qb), cq), anc(LAT.get(qb), att); pi = float(np.clip(a.int[qb], .008, .045)); Z[qb] |= dict(yp=y, cp=entero(rng, cq, s5), at=entero(rng, att, s6), tp=tp, it=rng.binomial(att, pi)); Z[qb]["ypc"] = y + Z[qb]["yc"]
+        pi = float(np.clip(a.int[qb], .008, .045)); Z[qb] |= dict(yp=y, cp=cq, at=att, tp=tp, it=rng.binomial(att, pi)); Z[qb]["ypc"] = y + Z[qb]["yc"]
         for d_, p1, p2 in zip(PJ, wp / wp.sum(), wr / wr.sum()): d_["wp"], d_["wr"] = r3(p1), r3(p2)
-        m["sim"]["eq"].append(dict(at=[r3(.75 * A.attempts[T] + .25 * DEF.attempts[V])], ca=[r3(.75 * A.carries[T] + .25 * DEF.carries[V])], ptd=r3(ptd), qb=qb, sq=r3(sq), s5=r3(s5), s6=r3(s6), it=r3(pi), j=PJ))
+        m["sim"]["eq"].append(dict(at=[r3(.75 * A.attempts[T] + .25 * DEF.attempts[V])], ca=[r3(.75 * A.carries[T] + .25 * DEF.carries[V])], ptd=r3(ptd), qb=qb, sq=1, s5=1, s6=1, it=r3(pi), j=PJ))
         for j, q in enumerate(a.index):
             pr = (X[:, j] > 0).mean(); z = a.loc[q]; Q = Z.pop(q); Q["td"] = X[:, j]; n_ = a.player_display_name[q]; ex = {}
-            ex["lr"] = lambda L_, re_=Q["re"], mu=z.ypr * fq * PJ[j]["s"][0]: mercados.larga(rng, re_, mu, 1.3, L_)
+            ex["lr"] = lambda L_, re_=Q["re"], mu=z.ypr * fq: mercados.larga(rng, re_, mu, 1.3, L_)
             ex["lc"] = lambda L_, ca_=Q["ca"], mu=z.ypc * DEF.fr[V]: mercados.larga(rng, ca_, mu, 0, L_, 5.6)
             if q == qb: ex["lp"] = lambda L_, cp_=Q["cp"], mu=float((a.ypr * a.st).sum() / max(a.st.sum(), .1)) * fq: mercados.larga(rng, cp_, mu, 1.3, L_)
             for b_ in mercados.jugador_nfl(P, KM, esp.get(q), q, n_, historial.clave, Q, rng, ex): b_["uso"] = round(PJ[j]["u"], 1); c.append(b_)
             if pr > .04 or q == qb: m["jug"].append(dict(id=q, n=a.player_display_name[q], pos=a.position[q], eq=m[k]["abr"], p=r3(pr), p2=r3((X[:, j] > 1).mean()), primero=r3((X[:, j] / todos).mean()), duda=les.get(q)))
-        for q, nom, arr, ln in filas:
-            po = (arr > ln).mean(); n = a.player_display_name[q]
-            m["yardas"].append(dict(id=q, n=n, eq=m[k]["abr"], tipo=nom, linea=ln, media=round(float(arr.mean()), 1), over=r3(po)))
         m[k]["ptspase"] = dict(tdpase2=r3((tp >= 2).mean()), tdpase1=r3((tp >= 1).mean())); m[k]["yardas_qb"] = round(float(y.mean()))
     pe = (dif == 0).mean(); H, V = m["local"]["corto"], m["visita"]["corto"]
     m["prob"] = [r3((dif > 0).mean()), r3(pe), r3((dif < 0).mean())]; m["esperado"] = [round(float(sh.mean()), 1), round(float(sa.mean()), 1)]
@@ -159,17 +130,15 @@ def partido_nfl(i, D, N, K):
 
 # ---------------------------------------------------------------- Premier
 def partido_epl(i, D, N, K):
-    d, R, RC, RT, fpl, H, fecha, aj, base, E = K; S = leer(D, i, "sum"); m = cabecera(D, i, S); L = linea(S); P = props(D, i); rng = np.random.default_rng(zlib.crc32(i.encode()))
-    a, b = (FD.get(m[k]["nombre"], m[k]["nombre"]) for k in ("local", "visita")); lh, la = premier.medias(R, a, b); m["modelo_puro"] = [r3(lh), r3(la)]
-    if L and L["x"]:
-        p3 = premier.desmargen([L["h"], L["x"], L["a"]]); po = premier.desmargen([L["over"], L["under"]])[0]; kh, ka = premier.del_mercado(p3, po, L["total"]); w = premier.PESO_MODELO
-        lh, la = np.exp(w * np.log(lh) + (1 - w) * np.log(kh)), np.exp(w * np.log(la) + (1 - w) * np.log(ka)); m["mercado"] = [r3(v) for v in p3]
+    d, R, RC, RT, fpl, H, fecha, aj, base, E, FJ, ES = K; S = leer(D, i, "sum"); m = cabecera(D, i, S); L = linea(S); P = props(D, i); rng = np.random.default_rng(zlib.crc32(i.encode()))
+    a, b = (FD.get(m[k]["nombre"], m[k]["nombre"]) for k in ("local", "visita")); lh, la, x_ = R(a, b); m["modelo_puro"] = [r3(lh), r3(la)]; m["porque"] = dict(elo=r3(x_[2]), asc=[x_[3], x_[4]])
+    if L and L["x"]: m["mercado"] = [r3(v) for v in premier.desmargen([L["h"], L["x"], L["a"]])]      # solo para comparar
     m["sim"] = dict(l="epl", lh=r3(lh), la=r3(la), eq=[]); M = premier.matriz(lh, la); s = rng.choice(M.size, N, p=M.ravel()); gh, ga = s // M.shape[1], s % M.shape[1]; tot = gh + ga
     m["prob"] = [r3((gh > ga).mean()), r3((gh == ga).mean()), r3((gh < ga).mean())]; m["esperado"] = [round(float(gh.mean()), 2), round(float(ga.mean()), 2)]
     idf = {t["name"]: t["id"] for t in fpl["teams"]}; ali = {"Man United": "Man Utd", "Tottenham": "Spurs"}; idf |= {v["name"].replace(" City", "").replace(" Town", ""): v["id"] for v in fpl["teams"] if v["name"] != "Man City"}
     nom = {}; onces = {r["team"]["displayName"]: r.get("roster", []) for r in S.get("rosters", [])}; m["jug"] = []; m["bajas"] = {}; m["once"] = {}; c = []
-    prec = lambda t: {r.atleta: r.cuota for r in P[P.tipo == t].itertuples() if r.cuota}
-    PG, PT = prec("Anytime Goalscorer"), prec("To Receive a Card")
+    PG = {r.atleta: r.cuota for r in P[P.tipo == "Anytime Goalscorer"].itertuples() if r.cuota}; TJ = []; SO = {}
+    for r in P[P.tipo.isin(mercados.SOLO)].itertuples(): SO.setdefault(r.atleta, []).append(r)
     for k, go, fdn in (("local", gh, a), ("visita", ga, b)):
         eid = idf.get(ali.get(fdn, fdn)); ro = onces.get(m[k]["nombre"], []); on = {p["athlete"]["displayName"]: p["starter"] for p in ro}
         j, sin = premier.jugadores(fpl, H, eid, on, fecha, aj.get("titular", {})); m["once"][k] = bool(on); cu = {}
@@ -177,20 +146,18 @@ def partido_epl(i, D, N, K):
             q = premier.norm(nm)
             for z in j.itertuples():
                 if z.completo == q or q in z.completo or z.completo in q or (ro and z.corto.split(".")[-1].strip() == q.split()[-1]): cu.setdefault(z.id, pid); break
-        lam = go.mean(); wg = j.wg / j.wg.sum() * .97
-        for n, z in j.iterrows():       # ancla suave al precio de goleador cuando existe
-            o = PG.get(cu.get(z.id)); 
-            if o: wg[n] *= np.clip((-np.log(1 - min(.9, .87 / o)) / lam / wg[n]) ** .5, .6, 1.6)
-        wg = wg / wg.sum() * .97; X = nfl.repartir(rng, go, np.r_[wg, .03], 40)[:, :-1]
+        wg = j.wg / j.wg.sum() * .97
+        X = nfl.repartir(rng, go, np.r_[wg, .03], 40)[:, :-1]
         as_ = nfl.repartir(rng, rng.binomial(go, .74), np.r_[j.wa / j.wa.sum() * .98, .02], 40)[:, :-1]
         PJ = []; m["sim"]["eq"].append(dict(j=PJ))
         for n, z in enumerate(j.itertuples()):
             p = (X[:, n] > 0).mean(); o = PG.get(cu.get(z.id))
             if p > .03: m["jug"].append(dict(id=int(z.id), n=z.nombre, pos=["", "POR", "DEF", "MED", "DEL"][z.pos], eq=m[k]["abr"], p=r3(p), p2=r3((X[:, n] > 1).mean()), asist=r3((as_[:, n] > 0).mean()), tarjeta=r3(1 - np.exp(-z.ry * z.min / 90)), titular=r3(z.tit), cuota=o, pen=z.pen == 1))
+            mercados.jugador_epl(c, z, SO.get(cu.get(z.id), []), cu.get(z.id), FJ.ritmo(cu[z.id], m["visita" if k == "local" else "local"]["nombre"]) if z.id in cu else None, ES, H, fecha, X[:, n], tot)
             if z.pos == 1 or p < .02: continue
             J_, pt = f"f{z.id}", 1 - np.exp(-z.ry * z.min / 90); PJ.append(dict(id=J_, w=r3(wg.iloc[n]), a=r3(j.wa.iloc[n] / j.wa.sum() * .98), t=r3(z.ry * z.min / 90)))
             def ju(tipo, tx, pp, k_, dk, L_=None):
-                o_ = next((r.cuota for r in P[(P.tipo == dk) & (P.atleta == cu.get(z.id))].itertuples() if r.cuota and (L_ is None or r.linea == L_)), None); c.append(apuesta(tipo, tx, pp, [*k_, J_], o_, mercados.sinmargen(o_, 1.1) if o_ else None, z.nombre))
+                o_ = next((r.cuota for r in P[(P.tipo == dk) & (P.atleta == cu.get(z.id))].itertuples() if r.cuota and (L_ is None or r.linea == L_)), None); c.append(apuesta(tipo, tx, pp, [*k_, J_], o_, mercados.sinmargen(o_, 1.1) if o_ else None, z.nombre)); c[-1]["at"] = cu.get(z.id)
             ju("Goleador", f"{z.nombre} marca", p, ["td", ">", .5], "Anytime Goalscorer"); ju("Goleador", f"{z.nombre} marca 2 o más", (X[:, n] > 1).mean(), ["td", ">", 1.5], "To Score 2+ Goals"); ju("Asistencias", f"{z.nombre} da una asistencia", (as_[:, n] > 0).mean(), ["asi", ">", .5], "Assists Milestones", 1)
             if pt > .04: ju("Tarjetas", f"{z.nombre} ve una tarjeta", pt, ["tar", ">", .5], "To Receive a Card")
         ba = [p for p in fpl["elements"] if p["team"] == eid and p["status"] in ("i", "s", "d") and not str(p["news_added"] or "").startswith(str(fecha))]
@@ -208,7 +175,7 @@ def partido_epl(i, D, N, K):
     q1 = m.get("mercado") or [None] * 3; qa = sinm(oy, on_); D2 = {("h" if r.equipo == m["local"]["espn"] else "a" if r.equipo else "x"): r.cuota for r in P[P.tipo == "Double Chance"].itertuples()}; s2 = lambda a_, b_: a_ + b_ if a_ else None
     c += [apuesta("Ganador", f"Gana {HN}", pr[0], ["dif", ">", 0, "3"], L and L["h"], q1[0]), apuesta("Ganador", f"Gana {VN}", pr[2], ["dif", "<", 0, "3"], L and L["a"], q1[2]), apuesta("Empate", "Empate", pr[1], ["dif", "=", 0, None], L and L["x"], q1[1]),
           apuesta("Doble oportunidad", f"{HN} o empate", pr[0] + pr[1], ["dif", ">", -.5, None], D2.get("h"), s2(q1[0], q1[1])), apuesta("Doble oportunidad", f"{VN} o empate", pr[2] + pr[1], ["dif", "<", .5, None], D2.get("a"), s2(q1[2], q1[1])), apuesta("Ambos marcan", "Marcan los dos equipos", am, ["ambos", "=", 1, None], oy, qa[0]), apuesta("Ambos marcan", "Alguno se queda sin marcar", 1 - am, ["ambos", "=", 0, None], on_, qa[1])]
-    c += mercados.equipo_epl(P, HN, VN, m["local"]["espn"], gh, ga, rng, CO, None) + mercados.solo_precio(P, leer(D, i, "plantilla") or {str(p["athlete"]["id"]): p["athlete"]["displayName"] for x in onces.values() for p in x})
+    c += mercados.equipo_epl(P, HN, VN, m["local"]["espn"], gh, ga, rng, CO, None)
     m["goles"] = []
     qg = sinm(L and L["over"], L and L["under"])
     for l in (.5, 1.5, 2.5, 3.5, 4.5):
@@ -217,6 +184,18 @@ def partido_epl(i, D, N, K):
     mercados.contrasta(c, mercados.referencia(leer_k(D), "epl", m, (a, b)), "epl"); m["ambos"] = r3(am); cod = pd.Series(gh * 100 + ga).value_counts(); m["marcadores"] = [[int(x // 100), int(x % 100), r3(v / N)] for x, v in cod.head(5).items()]
     m["rejilla"] = [[r3(((gh == x) & (ga == y)).mean()) for y in range(6)] for x in range(6)]
     m["jug"].sort(key=lambda x: -x["p"]); m["linea"] = L; return fin(m, c, N, E, {p["web_name"] for p in fpl["elements"] if p["status"] == "d"})
+
+
+def fichas_jug(fpl, H, fecha):
+    """Ritmos por jugador (ESPN) y medias por puesto de entradas y paradas (FPL)."""
+    R = json.loads(propio.JUG.read_text(encoding="utf-8")) if propio.JUG.exists() else {}; ps = {}; N = {}
+    for p in fpl["elements"]: N[premier.norm(p["first_name"] + " " + p["second_name"])] = p["element_type"]; N.setdefault(premier.norm(p["web_name"]), p["element_type"])
+    for i, n in {p[0]: p[1] for x in R.values() for t in x["t"] for p in t[2]}.items(): q = premier.norm(n); ps[i] = N.get(q) or next((v for k, v in N.items() if len(k) > 5 and (k in q or q in k)), 0)
+    el = {str(p["id"]): p["element_type"] for p in fpl["elements"]}; S = {}
+    for i, v in H.items():
+        for x in v["history"]:
+            if x["minutes"] and x["kickoff_time"][:10] < str(fecha): q = S.setdefault(el.get(i), np.zeros(3)); q += (x["tackles"], x["saves"], x["minutes"] / 90)
+    return propio.Fichas(R, fecha, ps), {k: v[:2] / max(v[2], 1) for k, v in S.items()}
 
 
 def fin(m, c, N, E, dudas):
@@ -254,20 +233,21 @@ def main():
     historial.resolver(); E = cerebro.aprender(historial.cargar()); g, pw = nfl.cargar(); d = premier.cargar()
     if o.validar or not fv.exists():
         print("Validando con partidos pasados..."); fv.write_text(json.dumps(dict(nfl=nfl.validar(g, pw, int(pw.season.max())), epl=premier.validar(d) | afinar.valida_gol())))
-    out["validacion"] = json.loads(fv.read_text())
+    out["validacion"] = json.loads(fv.read_text()); out["examen"] = json.loads(propio.BASE.read_text()).get("examen")
     if idx["nfl"]:
         x = g[(g.gameday >= hoy - pd.Timedelta(days=2)) & (g.gameday <= hoy + pd.Timedelta(days=2))]; t0 = int(x.season.max() * 100 + x.week.min()); A, DEF = nfl.equipo_pw(pw, t0)
         pl = pd.read_csv(HIST / "players.csv", low_memory=False); e = pl[pl.espn_id.notna() & pl.gsis_id.notna()]
         pp = dict(espn={str(int(float(k))): v for k, v in zip(e.espn_id, e.gsis_id)}, nombre=dict(zip(pl.gsis_id, pl.display_name))); ro = pd.read_csv(HIST / "roster.csv", low_memory=False)
-        K = (g, pw, nfl.ratings(g, hoy), nfl.uso(pw, t0), A, DEF, pp, dict(zip(ro.gsis_id, ro.team)), t0, nfl.defensores(), json.loads((D / "kalshi.json").read_text(encoding="utf-8")) if (D / "kalshi.json").exists() else {}, E)
+        K = (g, pw, propio.prepara_nfl(g, pd.concat([pd.read_csv(HIST / f"nfl_tm{i}.csv", low_memory=False) for i in (1, 0)]), fecha), nfl.uso(pw, t0), A, DEF, pp, dict(zip(ro.gsis_id, ro.team)), t0, nfl.defensores(), json.loads((D / "kalshi.json").read_text(encoding="utf-8")) if (D / "kalshi.json").exists() else {}, E)
         K_NFL = K
         with ThreadPoolExecutor(4) as ex: out["nfl"] = list(ex.map(lambda i: partido_nfl(i, D, o.n, K), idx["nfl"]))
     if idx["epl"]:
         fpl = json.loads((HIST / "fpl.json").read_text(encoding="utf-8")); H = json.loads((D / "fpl_hist.json").read_text()); z = d[(d["div"] == "e0") & (d.Date < hoy)]; f = lambda a, b: float((z[a] + z[b]).var() / (z[a] + z[b]).mean())
-        K = (d, premier.ajustar(d, hoy, "mH", "mA"), premier.ajustar(d, hoy, "HC", "AC", 25), premier.ajustar(d, hoy, "HY", "AY", 40), fpl, H, fecha, aj, dict(corners=max(1.02, f("HC", "AC") * .97), tarjetas=max(1.02, f("HY", "AY") * .97)), E)
+        FJ, ES = fichas_jug(fpl, H, fecha)
+        K = (d, propio.prepara_epl(d, fecha), premier.ajustar(d, hoy, "HC", "AC", 25), premier.ajustar(d, hoy, "HY", "AY", 40), fpl, H, fecha, aj, dict(corners=max(1.02, f("HC", "AC") * .97), tarjetas=max(1.02, f("HY", "AY") * .97)), E, FJ, ES)
         with ThreadPoolExecutor(4) as ex: out["epl"] = list(ex.map(lambda i: partido_epl(i, D, o.n, K), idx["epl"]))
     J, EQ = fichas.nfl_fichas(pw, g, out["nfl"], fecha) if out["nfl"] else ({}, {})
-    if out["epl"]: j, e, out["alias"] = fichas.epl_fichas(d, H, fpl, out["epl"], fecha, FD); J |= j; EQ |= e
+    if out["epl"]: j, e, out["alias"] = fichas.epl_fichas(d, H, fpl, out["epl"], fecha, FD, FJ.J); J |= j; EQ |= e
     out["jugadores"], out["equipos"] = J, EQ; pis = cazador.pistas(idx["nfl"]); cambios(out)
     for m in out["nfl"]: m["pistas"] = sorted(pis.get(m["id"], []), key=lambda x: -x["n"])[:3]
     if out["nfl"]:
@@ -276,10 +256,11 @@ def main():
     tb = HIST / "deportes_tabla.json"; tb = json.loads(tb.read_text(encoding="utf-8")) if tb.exists() else []; ahora = pd.Timestamp.now("UTC")
     try: cand = [] if o.sin_descarga else deportes.candidatos(fecha)
     except Exception as x: cand = []; print("   Otros deportes sin datos:", x)
-    out["dia"] = cerebro.del_dia([(m, l, a) for l in ("nfl", "epl") for m in out[l] if m["estado"] == "pre" and pd.Timestamp(m["hora"]) > ahora for a in m["apuestas"]]); out["otros"] = cerebro.otros(cand, tb); out["deportes"] = tb
+    out["dia"] = cerebro.del_dia([(m, l, a) for l in ("nfl", "epl") for m in out[l] if m["estado"] == "pre" and pd.Timestamp(m["hora"]) > ahora for a in m["apuestas"]], E); out["otros"] = cerebro.otros(cand, tb); out["deportes"] = tb
     out["cazador"] = [json.loads((HIST / f"cazador_{l}.json").read_text(encoding="utf-8")) for l in ("nfl", "epl") if (HIST / f"cazador_{l}.json").exists()]; out["trampas"] = cerebro.TR
     try: out["auditoria"] = auditoria.revisar(fecha)
     except Exception as x: print("   Auditoria incompleta:", x); out["auditoria"] = json.loads(auditoria.F.read_text(encoding="utf-8")) if auditoria.F.exists() else None
+    out["propio"] = json.loads(propio.F.read_text(encoding="utf-8")) if propio.F.exists() else {}
     for m in out["nfl"] + out["epl"]: m["notas"] = aj.get("notas", {}).get(m["id"], [])
     (D / "resultado.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     for m in out["nfl"] + out["epl"]:

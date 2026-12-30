@@ -37,6 +37,7 @@ def historico(fecha):
             "fpl.json": "https://fantasy.premierleague.com/api/bootstrap-static/"}
     for i, y in enumerate((a, a - 1)):
         urls[f"nfl_pw{i}.csv"] = nv + f"stats_player/stats_player_week_{y}.csv"
+        urls[f"nfl_tm{i}.csv"] = nv + f"stats_team/stats_team_week_{y}.csv"
         urls[f"pbp{i}.csv.gz"] = nv + f"pbp/play_by_play_{y}.csv.gz"
     for i, y in enumerate((a, a - 1, a - 2)):
         urls[f"e0_{i}.csv"] = fd + s(y) + "/E0.csv"
@@ -89,6 +90,12 @@ def extra(fecha, d, idx):
     def uno(x):
         liga, i = x; S = json.loads((d / f"sum_{i}.json").read_text(encoding="utf-8")); T = {c["homeAway"]: c["team"]["id"] for c in S["header"]["competitions"][0]["competitors"]}
         (d / f"noticias_{i}.json").write_text(json.dumps({"local": noticias(liga, T["home"]), "visita": noticias(liga, T["away"])}, ensure_ascii=False), encoding="utf-8")
+        if liga == "nfl":      # quien es el quarterback titular segun el cuadro del equipo
+            q = {}
+            for k, t in T.items():
+                try: q["local" if k == "home" else "visita"] = next([str(a["id"]) for a in x["positions"]["qb"]["athletes"]] for x in json.loads(bajar(f"{SITE}{LIGAS[liga][0]}/teams/{t}/depthcharts", 2))["depthchart"] if "qb" in x["positions"])
+                except Exception: pass
+            if q: (d / f"qb_{i}.json").write_text(json.dumps(q), encoding="utf-8")
         if liga == "epl":
             n = {}
             for t in T.values():
@@ -128,6 +135,8 @@ def dia(fecha):
         with ThreadPoolExecutor(5) as ex: list(ex.map(uno, idx[liga]))
     (d / "indice.json").write_text(json.dumps(idx))
     extra(fecha, d, idx)
+    if idx["epl"]:
+        import propio; propio.baja_jugadores(fecha)
     # historial individual FPL de los equipos que juegan hoy
     fpl = json.loads((HIST / "fpl.json").read_text(encoding="utf-8"))
     fx = json.loads(bajar(f"https://fantasy.premierleague.com/api/fixtures/"))

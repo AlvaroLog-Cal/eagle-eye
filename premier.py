@@ -1,9 +1,9 @@
-"""Modelo Premier League: Poisson atacante/defensa (goles + xG) con ridge, mezcla con mercado y reparto por jugador."""
+"""Modelo Premier League: Poisson atacante/defensa (goles + xG) con ridge, y reparto por jugador."""
 import json, unicodedata
 import numpy as np, pandas as pd
 from datos import HIST
 
-PESO_MODELO = 0.10      # 4.695 partidos (2014-2026): un 10 % empata con el mercado y un 35 % lo empeora
+PESO_MODELO = 0.10      # solo para validar(): los pronosticos no usan cuotas
 VIDA = 120
 
 

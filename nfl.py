@@ -1,10 +1,9 @@
-"""Modelo NFL: ratings ridge + mercado, simulacion por drives y reparto de TD/yardas por jugador."""
+"""Modelo NFL: ratings ridge, simulacion por drives y reparto de TD/yardas por jugador."""
 import json, sys
 import numpy as np, pandas as pd
 from datos import HIST
 
 ALIAS = {"LAR": "LA", "WSH": "WAS"}
-PESO_MODELO = 0.0       # 4.006 partidos (2009-2026): el peso optimo del modelo frente a la linea es -0,02 +- 0,08
 # Diferencias finales tipicas de la NFL (3, 6, 7, 10...): frecuencia real 2015-2026 entre la simulada. En 1.932 partidos no vistos mejora 5 veces su error.
 MARGEN = [1.652, .892, 1.164, 1.752, .762, 1.186, 1.104, 1.348, 1.075, .46, .883, .459, .685, .535, 1.144, .609, .941, 1.059, .866, .681, .892, .956, .85, 1.096, 1.105, 1.023, 1.282, .751, 1.492, 1.293]
 CFG = dict(vida=5.0, mezcla=.9, k=2.0, eps=.05, rol=0.0, dvp=0.0, dsp=0.0)     # parametros de uso; se eligen con afinar.py

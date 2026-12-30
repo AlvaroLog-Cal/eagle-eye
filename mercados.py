@@ -152,7 +152,7 @@ def jugador_nfl(P, KM, atleta, jid, nombre, norm, A, rng, extra):
                 tx = f"{nombre} anota " + ("un touchdown" if L < 1 else f"{int(L + .5)} o más touchdowns")
             elif op == ">" and not mitad and (c, L) not in PR: tx = f"{nombre}: {es(L + .5)} o más {NOM[c]}"
             else: tx = f"{nombre}: {'más' if op == '>' else 'menos'} de {es(L)} {NOM[c]}{q}"
-            pm = None      # Kalshi es una bolsa: su precio afina la probabilidad, pero no es una cuota que ofrezca una casa
+            pm = None      # Kalshi es una bolsa: su precio solo sirve para comparar
             if z: pm = (z[0] + z[1]) / 2; pm = pm if op == ">" else 1 - pm
             dk = bool(mitad) or (ABT.get(L) in tn if c == "td" else (c, L) in PR or op == ">" and (c, L) in HI)
             out.append(ap(t, tx, p, [c + mitad, op, L, jid], None, None, pm, nombre, int(bool(mitad) or c in extra), dk)); out[-1]["bolsa"] = int(z is not None)
@@ -166,15 +166,12 @@ def jugador_nfl(P, KM, atleta, jid, nombre, norm, A, rng, extra):
 
 
 def defensas_nfl(P, D, espn, nombres, sim, rng):
-    """Placajes, sacks y patadas: media reciente del jugador acercada a la linea de la casa, con dispersion real."""
+    """Placajes, sacks y patadas: media reciente del jugador, con dispersion real."""
     out = []; T = set(NFL_TOT) | set(NFL_MIL)
     for at in P.atleta.unique():
         q = espn.get(at); d = D.get(q)
         if d is None: continue
-        Q = P[P.atleta == at]; lin = {}
-        for r in Q.itertuples():
-            t = r.tipo.replace(" (incl. overtime)", "")
-            if t in NFL_TOT and r.linea is not None: lin.setdefault(NFL_TOT[t], float(r.linea))
+        Q = P[P.atleta == at]
         vis = set(); PR = {(NFL_TOT[t], float(r.linea)) for r in Q.itertuples() for t in [r.tipo.replace(" (incl. overtime)", "")] if t in NFL_TOT and r.linea is not None}
         for r in Q.itertuples():
             t = r.tipo.replace(" (incl. overtime)", ""); c = NFL_TOT.get(t) or NFL_MIL.get(t)
@@ -182,7 +179,6 @@ def defensas_nfl(P, D, espn, nombres, sim, rng):
             L = float(r.linea) - (.5 if t in NFL_MIL else 0)
             if (c, L) in vis: continue
             vis.add((c, L)); mu = d[c]
-            if c in lin and c != "sk": mu = .5 * mu + .5 * (lin[c] + .15)
             mu = max(mu, .05); ph = {"tk": 1.35, "as": 1.4, "ta": 1.5, "sk": 1.15, "fg": 1.0, "xp": 1.05, "pk": 1.9}[c]; sim.setdefault(q, {})[c] = [round(mu, 3), ph]
             x = rng.poisson(mu, 40000) if ph <= 1.01 else rng.negative_binomial(mu / (ph - 1), 1 / ph, 40000); g, m = lados(x, L)
             for op, p in ((">", g), ("<", m)):
@@ -262,16 +258,26 @@ def equipo_epl(P, H, V, idl, gh, ga, rng, corners, mu):
 
 
 SOLO = {"Shots Milestones": ("Tiros", "{n}: {l} o más tiros", "ti"), "Shots on Target Milestones": ("Tiros", "{n}: {l} o más tiros a puerta", "tp"), "Tackles Milestones": ("Entradas y faltas", "{n}: {l} o más entradas", "en"), "Fouls Committed Milestones": ("Entradas y faltas", "{n}: {l} o más faltas cometidas", "fc"), "Fouls Milestones": ("Entradas y faltas", "{n}: {l} o más faltas recibidas", "fr"),
-        "Offsides Milestones": ("Entradas y faltas", "{n}: {l} o más fueras de juego", "fj"), "Goalkeeper Saves Milestones": ("Paradas", "{n}: {l} o más paradas", "pa"), "Shots on Target - Header": ("Tiros", "{n}: {l} o más tiros a puerta de cabeza", "tc"), "Shots on Target - Outside Box": ("Tiros", "{n}: {l} o más tiros a puerta desde fuera del área", "tf"),
-        "To Receive a Red Card": ("Tarjetas", "{n} ve la roja", "ro"), "First To Receive a Card": ("Tarjetas", "{n} ve la primera tarjeta", "pt"), "First Goalscorer": ("Goleador", "{n} marca el primer gol", "pg"), "To Score in Both Halves": ("Goleador", "{n} marca en las dos partes", "g2")}
+        "Offsides Milestones": ("Entradas y faltas", "{n}: {l} o más fueras de juego", "fj"), "Goalkeeper Saves Milestones": ("Paradas", "{n}: {l} o más paradas", "pa"),
+        "First Goalscorer": ("Goleador", "{n} marca el primer gol", "pg"), "To Score in Both Halves": ("Goleador", "{n} marca en las dos partes", "g2")}
 
 
-def solo_precio(P, nombres):
-    """Mercados sin modelo propio: se muestran con la probabilidad que implica su precio, sin fingir que hay analisis detras."""
-    out = []
-    for r in P[P.tipo.isin(SOLO)].itertuples():
-        n = nombres.get(r.atleta)
-        if not n or not r.cuota: continue
-        g, tx, c = SOLO[r.tipo]; p = sinmargen(r.cuota, 1.12)
-        if p > .04: x = ap(g, tx.format(n=n, l=int(r.linea or 1)), p, [c, ">", (r.linea or 1) - .5, r.atleta], r.cuota, "DraftKings", p, n); x["solo"] = 1; out.append(x)
-    return out
+PROPIAS = dict(ti=(1, 2, 3), tp=(1, 2), fc=(1, 2), fr=(1, 2), fj=(1,), en=(1, 2, 3), pa=(2, 3, 4))
+
+
+def jugador_epl(c, z, filas, at, ritmo, ES, H, fecha, goles, tot):
+    """Tiros, faltas, fueras de juego, entradas y paradas con el ritmo real del jugador. La casa solo dice que lineas ofrece y a que cuota."""
+    import propio
+    Q = {}; h = [x for x in H.get(str(z.id), {}).get("history", []) if x["kickoff_time"][:10] < str(fecha) and x["minutes"]][::-1]; w = [.5 ** (k / 12) for k in range(len(h))]; md = ES.get(z.pos, [1., 0.]); K = 4.
+    if ritmo is not None: Q |= dict(zip(propio.CE, ritmo))
+    for n, f, v in (("en", "tackles", md[0]), ("pa", "saves", md[1])): Q[n] = (K * v + sum(a * x[f] for a, x in zip(w, h))) / (K + sum(a * x["minutes"] / 90 for a, x in zip(w, h)))
+    if z.pos == 1: Q = dict(pa=Q["pa"])
+    else: Q.pop("pa")
+    L = {(SOLO[r.tipo][2], int(r.linea or 1)): r.cuota for r in filas if r.cuota}; T = {v[2]: v[:2] for v in SOLO.values()}; m90, ms = min(z.mt, 90), z.ms
+    for n, mu in Q.items():
+        for k in sorted(set(PROPIAS[n]) | {l for a, l in L if a == n}):
+            p = propio.mezcla(mu, k, z.tit, z.pj, m90, ms); cu = L.get((n, k))
+            if .06 < p < .97 and (cu or z.pj > .5): x = ap(T[n][0], T[n][1].format(n=z.nombre, l=k), p, [n, ">", k - .5, f"f{z.id}"], cu, "DraftKings" if cu else None, sinmargen(cu, 1.12) if cu else None, z.nombre); x["at"] = at; c.append(x)
+    X = goles.astype(float)
+    for n, p in (("pg", (X / np.maximum(tot, 1)).mean()), ("g2", np.where(X > 0, 1 - .45 ** X - .55 ** X, 0).mean())):
+        if (n, 1) in L and p > .01: c.append(ap(T[n][0], T[n][1].format(n=z.nombre), p, [n, ">", .5, f"f{z.id}"], L[n, 1], "DraftKings", sinmargen(L[n, 1], 1.12), z.nombre))

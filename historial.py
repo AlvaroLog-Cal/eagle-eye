@@ -21,13 +21,13 @@ def guardar(R):
 
 def sola(a):
     """Apuestas que no tienen lado contrario en la lista: cuentan aunque su probabilidad sea menor del 50 %."""
-    return bool(a.get("k")) and (a["k"][0] in ("td", "asi", "tar") or a["k"][1] == "=" and a["k"][0] == "dif")
+    return bool(a.get("k")) and ((a["k"][0] in ("td", "asi", "tar") or str(a["k"][3])[:1] == "f") or a["k"][1] == "=" and a["k"][0] == "dif")
 
 
 def ficha(m, liga, fecha, hecho, vale=True):
     P = m["principal"]["texto"]; K = set(m["picks"])
-    ap = [dict(tipo=a["tipo"], texto=a["texto"], p=a["p"], pa=a["pa"], pm=a["pm"], cuota=a["cuota"], casa=a["casa"], jugador=a["jugador"], jid=a["k"][3] if a["jugador"] else None, k=a["k"], principal=a["texto"] == P, pick=a["texto"] in K, r=None, **({"solo": 1} if a.get("solo") else {}), **({"uso": a["uso"]} if a.get("uso") else {})) for a in m["apuestas"] if a["texto"] in K or not a.get("solo") and (a["p"] >= .5 or sola(a))]
-    return dict(pre=m["esperado"], fecha=fecha, liga=liga, hora=m["hora"], hecho=hecho, vale=vale, local=m["local"]["corto"], visita=m["visita"]["corto"], marcador=None, apuestas=ap)
+    ap = [dict(tipo=a["tipo"], texto=a["texto"], p=a["p"], pa=a["pa"], pm=a["pm"], cuota=a["cuota"], casa=a["casa"], jugador=a["jugador"], jid=a["k"][3] if a["jugador"] else None, k=a["k"], principal=a["texto"] == P, pick=a["texto"] in K, r=None, **({"solo": 1} if a.get("solo") else {}), **({"uso": a["uso"]} if a.get("uso") else {}), **({"at": a["at"]} if a.get("at") else {})) for a in m["apuestas"] if a["texto"] in K or not a.get("solo") and (a["p"] >= .5 or sola(a))]
+    return dict(mod=2, res=[m["prob"], m.get("mercado")], pre=m["esperado"], fecha=fecha, liga=liga, hora=m["hora"], hecho=hecho, vale=vale, local=m["local"]["corto"], visita=m["visita"]["corto"], marcador=None, apuestas=ap)
 
 
 def registrar(out):
@@ -44,7 +44,7 @@ def registrar(out):
     for n, d in [(0, d) for d in D] + [(1, d) for d in out.get("otros") or []]:
         k = k0 if n == 0 else "otro-" + str(d["id"])
         if ahora >= ts(d["hora"]) or (k in R and ts(R[k]["hora"]) <= ahora): continue
-        R[k] = dict(liga="otro", fecha=out["fecha"], hora=d["hora"], hecho=out["generado"], vale=True, partido=d["partido"], deporte=d["deporte"], ref=d["id"], ruta=d.get("ruta"), local=d["partido"], visita="", marcador=None, apuestas=[dict(tipo="Apuesta del día", texto=d["texto"], p=d["pa"], pa=d["pa"], pm=d["pm"], cuota=d["cuota"], casa=d["casa"], jugador=d["jugador"], jid=None, k=d["k"], principal=n == 0, pick=n == 0, r=None)])
+        R[k] = dict(mod=2, liga="otro", fecha=out["fecha"], hora=d["hora"], hecho=out["generado"], vale=True, partido=d["partido"], deporte=d["deporte"], ref=d["id"], ruta=d.get("ruta"), local=d["partido"], visita="", marcador=None, apuestas=[dict(tipo="Apuesta del día", texto=d["texto"], p=d["pa"], pa=d["pa"], pm=d["pm"], cuota=d["cuota"], casa=d["casa"], jugador=d["jugador"], jid=None, k=d["k"], principal=n == 0, pick=n == 0, r=None)])
     guardar(R)
 
 
@@ -81,7 +81,8 @@ def por_clave(a, f, h, v, J, E):
         if s: return None
         j = J.get(q) or J.get(clave(a["jugador"] or ""))
         if j is None: return None
-        x = j.get("yc", 0) + j.get("yr", 0) if c == "yrc" else j.get("yp", 0) + j.get("yc", 0) if c == "ypc" else j.get(c, 0) if c in ("td", "yp", "yc", "yr", "re", "ca", "tp", "it", "at", "cp", "asi", "tar", "lr", "lc", "ta", "tk", "as", "sk", "fg", "xp", "pk") else None
+        x = j.get("yc", 0) + j.get("yr", 0) if c == "yrc" else j.get("yp", 0) + j.get("yc", 0) if c == "ypc" else j.get(c, 0) if c in ("td", "yp", "yc", "yr", "re", "ca", "tp", "it", "at", "cp", "asi", "tar", "lr", "lc", "ta", "tk", "as", "sk", "fg", "xp", "pk", "en", "pa", "ti", "fc", "fr", "fj") else None
+    if c in ("ti", "tp", "fc", "fr", "fj") and str(q)[:1] == "f" and c not in j: return None
     if x is None: return None
     if o == "=": return int(x == L)
     if x == L: return 0 if q == "3" else None
@@ -147,14 +148,17 @@ def resolver():
             for k in {a["jid"] for a in f["apuestas"] if a["jid"] and str(a["jid"])[0] == "f"}:
                 y = [z for z in json.loads(bajar(f"https://fantasy.premierleague.com/api/element-summary/{k[1:]}/"))["history"] if z["kickoff_time"][:10] == f["hora"][:10]]
                 if not y: return f"{f['visita']} - {f['local']}: goleadores sin publicar"
-                if y[0]["minutes"]: J[k] = dict(td=y[0]["goals_scored"], asi=y[0]["assists"], tar=int(y[0]["yellow_cards"] + y[0]["red_cards"] > 0))
+                if y[0]["minutes"]: J[k] = dict(td=y[0]["goals_scored"], asi=y[0]["assists"], tar=int(y[0]["yellow_cards"] + y[0]["red_cards"] > 0), en=y[0]["tackles"], pa=y[0]["saves"])
+            S = {str(p["athlete"]["id"]): {s["name"]: s.get("value") or 0 for s in p.get("stats", [])} for t in j.get("rosters", []) for p in t.get("roster", [])}
+            for a in f["apuestas"]:
+                if a.get("at") in S and a["jid"] in J: J[a["jid"]] |= {c: int(S[a["at"]].get(n, 0)) for c, n in dict(ti="totalShots", tp="shotsOnTarget", fc="foulsCommitted", fr="foulsSuffered", fj="offsides").items()}
         for a in f["apuestas"]: a["r"] = comprobar(a, f, g["home"], g["away"], J, E)
         f["marcador"] = [g["home"], g["away"]]; f["extra"] = E; N = {a["jid"]: J.get(a["jid"]) or J.get(clave(a["jugador"] or "")) for a in f["apuestas"] if a["jid"]}; f["est"] = {k: {c: y for c, y in x.items() if c not in ("id", "pase", "carrera", "recepción")} for k, x in N.items() if x}
         import cerebro
         for a in f["apuestas"]:
             if a["r"] == 0 and (a.get("pick") or a["principal"]): a["lec"] = list(cerebro.leccion(a, f))
         if any(a.get("k") for a in f["apuestas"]):      # solo se guardan enteras las recomendadas; del resto, lo justo para aprender
-            f["filas"] = [[a["tipo"], a["p"], a["pm"], a["r"]] for a in f["apuestas"] if a["r"] is not None]; f["apuestas"] = [a for a in f["apuestas"] if a["pick"] or a["principal"]]
+            f["filas"] = [[a["tipo"], a["pa"] if f.get("mod") else a["p"], a["pm"], a["r"]] for a in f["apuestas"] if a["r"] is not None]; f["apuestas"] = [a for a in f["apuestas"] if a["pick"] or a["principal"]]
         return f"{f['visita']} - {f['local']}: comprobado {g['away']}-{g['home']}"
     with ThreadPoolExecutor(4) as ex:
         for x in ex.map(uno, pend): print("  ", x)
@@ -173,14 +177,20 @@ def resumen():
     R = cargar(); L = sorted(R.items(), key=lambda x: (x[1]["hora"], x[0])); P = []; T = {}; Q = {}; lim = str(dt.date.today() - dt.timedelta(days=30))
     for i, f in L:
         if f["marcador"] and f["fecha"] >= lim: Q[f["ref"] if f["liga"] == "otro" else i] = dict(m=f["marcador"], l=f["liga"], e=f.get("extra", {}), j=f.get("est", {}))
-        for t_, p_, _, r_ in f.get("filas", []) if f["vale"] else []: t = T.setdefault(t_, [0, 0, 0.]); t[0] += 1; t[1] += r_; t[2] += p_
+        for t_, p_, _, r_ in f.get("filas", []) if f["vale"] and f.get("mod") else []: t = T.setdefault(t_, [0, 0, 0.]); t[0] += 1; t[1] += r_; t[2] += p_
         for a in f["apuestas"]:
-            if a["principal"] or a.get("pick"): P.append(dict(pr=int(a["principal"]), tipo=a["tipo"], pa=a.get("pa"), lec=a.get("lec"), dep=f.get("deporte"), id=i, liga=f["liga"], fecha=f["fecha"], hora=f["hora"], partido=f["partido"] if f["liga"] == "otro" else f"{f['visita']} en {f['local']}" if f["liga"] == "nfl" else f"{f['local']} – {f['visita']}", marcador=f["marcador"], vale=f["vale"], texto=a["texto"], p=a["p"], cuota=a["cuota"] if a.get("casa") != "Kalshi" else None, vista=a.get("vista"), r=a["r"], **({"k": a["k"], "nj": clave(a["jugador"] or "")} if a.get("k") and not f["marcador"] else {})))
-            if f["vale"] and a["r"] is not None and "filas" not in f and f["liga"] != "otro":
+            if a["principal"] or a.get("pick"): P.append(dict(pr=int(a["principal"]), tipo=a["tipo"], pa=a.get("pa"), lec=a.get("lec"), dep=f.get("deporte"), id=i, liga=f["liga"], fecha=f["fecha"], hora=f["hora"], partido=f["partido"] if f["liga"] == "otro" else f"{f['visita']} en {f['local']}" if f["liga"] == "nfl" else f"{f['local']} – {f['visita']}", marcador=f["marcador"], vale=f["vale"], mod=f.get("mod", 1), texto=a["texto"], p=a["p"], cuota=a["cuota"] if a.get("casa") != "Kalshi" else None, vista=a.get("vista"), r=a["r"], **({"k": a["k"], "nj": clave(a["jugador"] or "")} if a.get("k") and not f["marcador"] else {})))
+            if f["vale"] and f.get("mod") and a["r"] is not None and "filas" not in f and f["liga"] != "otro":
                 # de cada pareja si/no solo cuenta el lado mas probable, para no contar dos veces lo mismo
                 if a["tipo"] in ("Total", "Goles", "Hándicap", "Ambos marcan", "Ganador") and a["p"] < .5 or a.get("k") and a["p"] < .5 and not sola(a): continue
                 t = T.setdefault(a["tipo"], [0, 0, 0.]); t[0] += 1; t[1] += a["r"]; t[2] += a["p"]
-    return dict(resultados=Q, principales=P, tipos=[[k, v[0], v[1], round(v[2], 2)] for k, v in sorted(T.items(), key=lambda x: -x[1][0])], marcadores={i: f["marcador"] for i, f in L if f["marcador"]})
+    V = []      # duelo por el resultado de cada partido: modelo propio contra las casas
+    for i, f in L:
+        if f.get("mod") and f["marcador"] and f.get("res") and f["res"][1]:
+            h, v = f["marcador"]; y = 0 if h > v else 1 if h == v else 2
+            if f["liga"] == "nfl" and y == 1: continue
+            V.append(dict(id=i, l=f["liga"], f=f["fecha"], t=f"{f['visita']} en {f['local']}" if f["liga"] == "nfl" else f"{f['local']} – {f['visita']}", y=y, m=f["res"][0], c=f["res"][1], r=[h, v]))
+    return dict(duelo=V, resultados=Q, principales=P, tipos=[[k, v[0], v[1], round(v[2], 2)] for k, v in sorted(T.items(), key=lambda x: -x[1][0])], marcadores={i: f["marcador"] for i, f in L if f["marcador"]})
 
 
 if __name__ == "__main__":

@@ -4,12 +4,12 @@ import numpy as np
 from datos import RAIZ, HIST
 
 EST = RAIZ / "datos" / "aprendizaje.json"
-PESO_JUG, PESO_EQ = .15, .10     # cuanto se fia del modelo cuando hay precio de referencia (28.831 precios de jugador comprobados: el mercado esta bien calibrado)
+MIN_PRUEBA = 100     # partidos comprobados antes de poder decir que el modelo gana a las casas en un tipo de apuesta
 KELLY, TOPE = .25, .02          # un cuarto de Kelly y nunca mas del 2 % del saldo
 JUG = {"Yardas", "Recepciones", "Carreras", "Pases", "Pases de TD", "Intercepciones", "Touchdown", "Jugada más larga", "Defensas", "Pateadores", "Goleador", "Asistencias", "Tarjetas"}
 lg = lambda p: math.log(min(max(p, .001), .999) / (1 - min(max(p, .001), .999)))
 sg = lambda x: 1 / (1 + math.exp(-x))
-TR = dict(margen="La casa se queda más de un 8% en este mercado", largo="Cuota muy larga: es donde más margen cobran las casas", popular="Apuesta popular: el público paga de más por ella", fino="Mercado con poco dinero: el precio puede ser viejo o tener límites bajos", bonito="Demasiado buena: el modelo se aleja mucho del mercado y casi siempre se equivoca el modelo",
+TR = dict(margen="La casa se queda más de un 8% en este mercado", largo="Cuota muy larga: es donde más margen cobran las casas", popular="Apuesta popular: el público paga de más por ella", fino="Mercado con poco dinero: el precio puede ser viejo o tener límites bajos", bonito="El modelo y las casas no están nada de acuerdo: puede ser que el modelo no sepa algo, como una baja o una rotación",
           duda="El jugador es duda: puede no jugar o jugar poco", corta="Cuota tan baja que un solo fallo borra muchos aciertos", movida="La línea se ha movido en contra desde que se abrió", lejos="Bet365 paga claramente menos que la media del mercado", aprox="Estimación aproximada, sin comprobar con partidos pasados")
 
 
@@ -17,7 +17,7 @@ TR = dict(margen="La casa se queda más de un 8% en este mercado", largo="Cuota 
 def _filas(R):
     F = []
     for i, f in R.items():
-        if not f.get("vale", True) or f["marcador"] is None: continue
+        if not f.get("vale", True) or f["marcador"] is None or not f.get("mod"): continue      # lo anterior mezclaba cuotas: no sirve para aprender
         if "filas" in f:
             n = {}
             for x in f["filas"]: n[x[0]] = n.get(x[0], 0) + 1
@@ -53,9 +53,12 @@ def aprender(R):
             q = np.zeros(len(x))
             for i in U: m = g != i; q[g == i] = 1 / (1 + np.exp(-(x[~m] + _sesgo(x[m], y[m], w[m]))))
             a, b = L(ps, y, w), L(q, y, w); d.update(antes=round(a, 4), despues=round(b, 4), sesgo=round(_sesgo(x, y, w), 3), activo=bool(b < a - .001 and len(U) >= 12))
-        M = [f for f in G if f[3]]; d["peso"] = PESO_JUG      # cuanto se fia del modelo frente al precio en mercados de jugador
-        if len({f[0] for f in M}) >= 12:
-            v = np.array([lg(f[3]) for f in M]); z = np.array([lg(f[2]) for f in M]); yy = np.array([f[4] for f in M], float); ww = np.array([f[5] for f in M]); d["peso"] = float(min(np.arange(0, .75, .05), key=lambda k: L(1 / (1 + np.exp(-(k * z + (1 - k) * v))), yy, ww) * ww.sum() + 40 * (k - PESO_JUG) ** 2))
+        M = [f for f in G if f[3] and .01 < f[3] < .99]; d["probado"] = False      # duelo con las casas, partido a partido
+        if M:
+            e = lambda p, r: -math.log(p if r else 1 - p); W = {}
+            for f in M: W.setdefault(f[0], []).append(e(f[3], f[4]) - e(min(max(f[2], .01), .99), f[4]))
+            v = np.array([np.mean(x) for x in W.values()]); d["duelo"] = [len(v), len(M), round(float(np.mean([e(min(max(f[2], .01), .99), f[4]) for f in M])), 4), round(float(np.mean([e(f[3], f[4]) for f in M])), 4)]
+            d["probado"] = bool(len(v) >= MIN_PRUEBA and v.mean() > 1.64 * v.std(ddof=1) / len(v) ** .5)
         T[t] = d
     ps, y = np.array([f[2] for f in F]), np.array([f[4] for f in F], float); cal = [dict(p=round(float(ps[m].mean()), 3), real=round(float(y[m].mean()), 3), n=int(m.sum())) for a in np.arange(0, 1, .1) for m in [(ps >= a) & (ps < a + .1)] if m.sum() >= 10]
     E = dict(tipos=T, calibracion=cal, n=len(F), partidos=len({f[0] for f in F})); EST.write_text(json.dumps(E, ensure_ascii=False), encoding="utf-8"); return E
@@ -71,8 +74,8 @@ def importe(p, c):
 
 
 def valorar(a, E, dudas=()):
+    """La probabilidad es la del modelo, mas lo aprendido de sus fallos. La cuota y el precio de las casas (pm) solo se comparan despues."""
     t = E["tipos"].get(a["tipo"], {}); x = lg(a["p"]) + (t.get("sesgo", 0) if t.get("activo") else 0); pm = a.get("pm"); T = []
-    if pm and not a.get("solo"): w = t.get("peso", PESO_JUG) if a["tipo"] in JUG else PESO_EQ; x = w * x + (1 - w) * lg(pm)
     q = sg(x); c = a.get("cuota"); a["pa"] = round(q, 4); a["justa"] = round(1 / max(q, 1e-4), 2); a["ev"] = round(q * c - 1, 4) if c else None
     if pm and abs(a["p"] - pm) > .12: T.append("bonito")
     elif a["ev"] is not None and a["ev"] > .08: T.append("bonito")
@@ -91,9 +94,8 @@ GRAVES = {"bonito", "duda", "largo", "corta", "aprox", "margen", "lejos"}
 
 
 def nota(a):
-    """Equilibrio entre cuota alta y probabilidad alta: crecimiento esperado mas un premio por acertar a menudo."""
-    ev = a["ev"] if a["ev"] is not None else a["pa"] / a["pm"] / 1.055 - 1 if a.get("pm") else -.09;      # sin cuota: lo que quedaria con el margen normal de una casa. Solo ordena, nunca se muestra
-    return math.log(max(1 + ev, .01)) + .22 * math.log(max(a["pa"], .01)) - .04 * len(GRAVES & set(a["tr"])) - .008 * ("popular" in a["tr"])
+    """Orden de los pronosticos: ni tan facil que no diga nada ni tan dificil que sea una loteria. No mira la cuota."""
+    return -abs(a["pa"] - .68) - .04 * len({"duda", "aprox", "largo", "corta"} & set(a["tr"]))
 
 
 HABITUAL = {"Ganador", "Hándicap", "Total", "Touchdown", "Goles", "Doble oportunidad", "Ambos marcan", "Goleador"}
@@ -105,8 +107,8 @@ def habitual(a):
 
 
 def ordenar(L, piso=.5, techo=.82):
-    """Todas las que podrian recomendarse: solo lineas abiertas en una casa, primero las habituales y de mejor a peor."""
-    return sorted([a for a in L if a.get("dk") and piso <= a["pa"] <= techo and not a.get("solo") and not {"duda", "aprox", "bonito"} & set(a["tr"])], key=lambda a: (habitual(a), nota(a)), reverse=True)
+    """Todas las que podrian recomendarse: solo lineas abiertas en una casa, primero quien gana y luego las demas habituales."""
+    return sorted([a for a in L if a.get("dk") and piso <= a["pa"] <= techo and not a.get("solo") and not {"duda", "aprox"} & set(a["tr"])], key=lambda a: (a["tipo"] in ("Ganador", "Doble oportunidad"), habitual(a), nota(a)), reverse=True)
 
 
 def elegir(L, n=5, piso=.5, techo=.82):
@@ -124,13 +126,16 @@ def elegir(L, n=5, piso=.5, techo=.82):
 MINIMO = .02        # ventaja minima: por debajo es ruido. Corners y tarjetas no entran: en la validacion no mejoran al azar
 
 
-def del_dia(propios):
-    """Solo NFL y Premier, y solo con cuota real de una casa. La primera es la apuesta del dia si compensa; si no, la que mas cerca se queda."""
+l_prob = lambda E, a: (E["tipos"].get(a["tipo"]) or {}).get("probado", False)
+
+
+def del_dia(propios, E):
+    """Solo NFL y Premier, y solo con cuota real de una casa. En prueba (sin importe) hasta que el modelo gane a las casas en ese tipo. La primera es la apuesta del dia si compensa; si no, la que mas cerca se queda."""
     X = []
     for m, l, a in propios:
         if a["cuota"] and a["tipo"] not in ("Córners", "Tarjetas") and not a.get("solo") and .5 <= a["pa"] <= .85 and a["cuota"] >= 1.2 and not GRAVES & set(a["tr"]):
-            X.append({**a, "id": m["id"], "deporte": "NFL" if l == "nfl" else "Premier League", "hora": m["hora"], "partido": f"{m['visita']['corto']} en {m['local']['corto']}" if l == "nfl" else f"{m['local']['corto']} – {m['visita']['corto']}", "propio": 1, "compensa": int(a["ev"] >= MINIMO), "importe": importe(a["pa"], a["cuota"])})
-    return sorted(X, key=lambda a: (a["compensa"], a["compensa"] and habitual(a), nota(a) if a["compensa"] else a["ev"]), reverse=True)[:10]
+            X.append({**a, "id": m["id"], "deporte": "NFL" if l == "nfl" else "Premier League", "hora": m["hora"], "partido": f"{m['visita']['corto']} en {m['local']['corto']}" if l == "nfl" else f"{m['local']['corto']} – {m['visita']['corto']}", "propio": 1, "compensa": int(a["ev"] >= MINIMO), "probado": int(l_prob(E, a)), "importe": importe(a["pa"], a["cuota"]) if l_prob(E, a) else 0.})
+    return sorted(X, key=lambda a: (a["compensa"], a["compensa"] and habitual(a), min(a["ev"], .08) + a["pa"] / 4 if a["compensa"] else a["ev"]), reverse=True)[:10]
 
 
 def otros(C, tabla):

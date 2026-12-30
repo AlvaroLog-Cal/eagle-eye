@@ -3,7 +3,7 @@ import datetime as dt, shutil, subprocess, sys
 from pathlib import Path
 
 R = Path(__file__).parent; D = R / "datos"; H = D / "historico"
-ESTADO = ("cazador_epl.json", "cazador_nfl.json", "deportes.json", "deportes_tabla.json", "validacion.json")
+ESTADO = ("epl_jug.json", "cazador_epl.json", "cazador_nfl.json", "deportes.json", "deportes_tabla.json", "validacion.json")
 
 
 def copiar(a, b):
@@ -19,6 +19,8 @@ def correr(*a, oblig=False):
 
 def main():
     e = R / "estado"; copiar(e if (e / "historial.json").exists() else R / "semilla", D); hoy = dt.date.today()
+    j = R / "semilla" / "historico" / "epl_jug.json"
+    if j.exists() and not (H / j.name).exists(): H.mkdir(parents=True, exist_ok=True); shutil.copy2(j, H / j.name)      # tiros y faltas por jugador: se completa solo
     v = R / "web" / "index.html"; v.unlink(missing_ok=True)
     if correr("simular.py"): correr("simular.py", "--sin-historico", oblig=True)
     z = D / "estudios.json"

@@ -50,7 +50,7 @@ def nfl_fichas(pw, g, ms, fecha):
     return J, E
 
 
-def epl_fichas(d, H, fpl, ms, fecha, FD):
+def epl_fichas(d, H, fpl, ms, fecha, FD, PJ=None):
     ab = {t["id"]: t["short_name"] for t in fpl["teams"]}; J = {}; hoy = pd.Timestamp(fecha); AL = {}
     # la casa de apuestas y la Premier numeran distinto a cada jugador: se unen por nombre para que sea uno solo
     EL = [(p, premier.norm(p["first_name"] + " " + p["second_name"]), premier.norm(p["web_name"])) for p in fpl["elements"] if str(p["id"]) in H]; de = {t["name"]: t["id"] for t in fpl["teams"]}
@@ -64,12 +64,18 @@ def epl_fichas(d, H, fpl, ms, fecha, FD):
             if len(r) == 1:
                 AL[str(i)] = "f" + str(r[0]["id"])
                 if r[0]["id"] not in hechos: hechos.add(r[0]["id"]); X.append(dict(id=r[0]["id"]))
+        AT = {}
+        for a in m["apuestas"]:
+            i = str(a["k"][3] or "")
+            if i[:1] == "f" and i[1:].isdigit(): AT[int(i[1:])] = a.get("at") or AT.get(int(i[1:]))
+        X += [dict(id=i) for i in AT if i not in hechos and str(i) in H]; X = list({x["id"]: x for x in X}.values())
         for j in m["jug"] + X:
-            h = H[str(j["id"])]; F = []
+            h = H[str(j["id"])]; F = []; es = {x[0]: x[3] for x in (PJ or {}).get(str(AT.get(j["id"])), [])}      # tiros, faltas y fueras de juego de ESPN, por fecha
             for x in h["history"]:
                 if x["kickoff_time"][:10] >= str(fecha) or not x["minutes"]: continue
                 a, b = x["team_h_score"], x["team_a_score"]; c = int(x["was_home"])
                 F.append(dict(s=x["round"], r=ab[x["opponent_team"]], c=c, m=f"{a}-{b}" if c else f"{b}-{a}", mi=x["minutes"], g=x["goals_scored"], xg=n2(x["expected_goals"]), a=x["assists"], xa=n2(x["expected_assists"]), am=x["yellow_cards"], en=x.get("tackles"), pa=x.get("saves")))
+                if x["kickoff_time"][:10] in es: F[-1].update(zip(("ti", "tp", "fc", "fr", "fj"), es[x["kickoff_time"][:10]]))
             q = h["history_past"][-1:]; J["f" + str(j["id"])] = dict(log=F, ant=dict(t=q[0]["season_name"], mi=q[0]["minutes"], g=q[0]["goals_scored"], a=q[0]["assists"], xg=n1(q[0]["expected_goals"]), am=q[0]["yellow_cards"]) if q else None); j["id"] = "f" + str(j["id"])
     x = d[(d["div"] == "e0") & (d.Date < hoy)]; ini = pd.Timestamp(year=hoy.year if hoy.month >= 8 else hoy.year - 1, month=8, day=1); x = x[x.Date >= ini]; L = []
     for r in x.itertuples():
