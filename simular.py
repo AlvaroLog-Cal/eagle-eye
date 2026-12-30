@@ -166,7 +166,7 @@ def partido_epl(i, D, N, K):
         lh, la = np.exp(w * np.log(lh) + (1 - w) * np.log(kh)), np.exp(w * np.log(la) + (1 - w) * np.log(ka)); m["mercado"] = [r3(v) for v in p3]
     m["sim"] = dict(l="epl", lh=r3(lh), la=r3(la), eq=[]); M = premier.matriz(lh, la); s = rng.choice(M.size, N, p=M.ravel()); gh, ga = s // M.shape[1], s % M.shape[1]; tot = gh + ga
     m["prob"] = [r3((gh > ga).mean()), r3((gh == ga).mean()), r3((gh < ga).mean())]; m["esperado"] = [round(float(gh.mean()), 2), round(float(ga.mean()), 2)]
-    idf = {t["name"]: t["id"] for t in fpl["teams"]}; ali = {"Man United": "Man Utd", "Tottenham": "Spurs"}; idf |= {v["name"].replace(" City", ""): v["id"] for v in fpl["teams"] if v["name"] != "Man City"}
+    idf = {t["name"]: t["id"] for t in fpl["teams"]}; ali = {"Man United": "Man Utd", "Tottenham": "Spurs"}; idf |= {v["name"].replace(" City", "").replace(" Town", ""): v["id"] for v in fpl["teams"] if v["name"] != "Man City"}
     nom = {}; onces = {r["team"]["displayName"]: r.get("roster", []) for r in S.get("rosters", [])}; m["jug"] = []; m["bajas"] = {}; m["once"] = {}; c = []
     prec = lambda t: {r.atleta: r.cuota for r in P[P.tipo == t].itertuples() if r.cuota}
     PG, PT = prec("Anytime Goalscorer"), prec("To Receive a Card")
